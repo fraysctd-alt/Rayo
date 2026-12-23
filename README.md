@@ -48,7 +48,7 @@ No hay que instalar ni compilar nada. Copia esto en un archivo `.html` y ábrelo
 <!doctype html>
 <canvas style="display:block;width:100%;height:95vh"></canvas>
 <script type="module">
-import init, { Engine } from 'https://cdn.jsdelivr.net/gh/fraysctd-alt/Rayo@31f7a108c3c13e59ae0fce71234278eadbc39ef9/www/pkg/rayo.js';
+import init, { Engine } from 'https://cdn.jsdelivr.net/gh/fraysctd-alt/Rayo@5d7dbf967d0c37095228ffd8ce01e793bfd0e199/www/pkg/rayo.js';
 
 await init();
 const engine = new Engine(document.querySelector('canvas'));
