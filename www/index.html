@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Rayo, motor 3D en Rust</title>
+<meta name="claude:search" content="Demo interactiva de Rayo, un motor 3D para la web escrito en Rust y WebAssembly. Muestra un mar de hasta 250.000 cubos y esferas animados con sombras y reflejos, que reacciona al puntero, y un botón que mide el motor contra three.js en el equipo de quien la abre. Fondo 3D a todo el ancho y barras comparativas en blanco, negro y menta.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#000);--ink:light-dark(#000,#fff);--soft:light-dark(#555,#aaa);--line:light-dark(#ddd,#333);--field:light-dark(#b8f5d0,#000);--bar:light-dark(#000,#b8f5d0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:"Space Grotesk",system-ui,sans-serif;font-weight:700;line-height:1.05;margin:0}
+h2{font-size:clamp(28px,4vw,40px)}
+p{max-width:66ch;margin:12px 0}
+.hero{position:relative;color:#fff;background:#000}
+.hero canvas{width:100%;height:clamp(380px,70vh,700px);background:#8fb0d8;display:block;touch-action:pan-y;cursor:grab}
+.title{position:absolute;left:max(16px,calc(50vw - 604px));top:0;pointer-events:none;background:#000;padding:16px 20px}
+.title h1{font-size:clamp(44px,8vw,52px)}
+.title p{margin:6px 0 0;font-weight:600}
+.hud{padding:10px max(16px,calc(50vw - 604px));display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center;font-size:14px}
+.hud label{display:flex;align-items:center;gap:10px}
+.hud output{font-variant-numeric:tabular-nums}
+input[type=range]{accent-color:#b8f5d0;width:120px;height:44px}
+select,button{font:600 16px Inter,system-ui,sans-serif;min-height:44px;padding:0 16px;border-radius:6px;border:2px solid currentColor;background:transparent;color:inherit;cursor:pointer}
+option{color:#000;background:#fff}
+button{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid #37b6a4;outline-offset:2px}
+.band{padding:48px max(16px,calc(50vw - 604px))}
+.field{background:var(--field)}
+.run{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:20px 0}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:32px 48px;margin-top:28px}
+.cols h3{margin:0 0 10px;font-size:17px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;margin-bottom:12px;font-size:15px}
+.row b{font-variant-numeric:tabular-nums}
+.row i{grid-column:1/-1;height:12px;background:var(--bar);min-width:2px}
+.row.other i{opacity:.35}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:40px 64px}
+.two ul{padding-left:20px}
+.big{font-size:clamp(40px,7vw,64px)}
+#box{width:320px;max-width:100%;height:180px;background:#000}
+#box[hidden]{display:none}
+.scroll,pre{overflow-x:auto}
+pre{background:light-dark(#f3f3f3,#161616);padding:16px;border-radius:6px;font-size:14px;line-height:1.5}
+li{margin:6px 0;max-width:66ch}
+#error{position:absolute;inset:auto 16px 50%;color:#000;font-weight:600}
+</style>
+</head>
+<body>
+<section class="hero">
+  <canvas id="view" aria-label="Escena 3D: un mar de cubos que ondula bajo esferas de metal"></canvas>
+  <div class="title"><h1>Rayo</h1><p>Motor 3D para la web en Rust y WebAssembly</p></div>
+  <p id="error" role="alert"></p>
+  <div class="hud">
+    <label>Objetos <select id="count"><option value="10000">10.000</option><option value="40000" selected>40.000</option><option value="100000">100.000</option><option value="250000">250.000</option></select></label>
+    <label>Sol <input id="sun" type="range" min="2" max="80" value="15"></label>
+    <label>Zoom <input id="zoom" type="range" min="25" max="160" value="60"></label>
+    <output id="stats"></output>
+  </div>
+</section>
+
+<section class="band field">
+  <h2>La misma escena, medida en tu equipo</h2>
+  <p>Todos los objetos se mueven y giran en cada frame, con sombras. Se mide lo que tarda el hilo principal en recibir las posiciones nuevas y enviar el frame, y lo que tarda en saber qué objeto hay bajo el puntero.</p>
+  <div class="run">
+    <label>Objetos <select id="n"><option value="5000">5.000</option><option value="20000" selected>20.000</option><option value="100000">100.000</option></select></label>
+    <button id="go">Medir ahora</button>
+    <span id="status" role="status"></span>
+  </div>
+  <div id="box" hidden></div>
+  <div class="cols" id="results"></div>
+  <p id="source"></p>
+</section>
+
+<section class="band two">
+  <div>
+  <h2>Qué hace distinto</h2>
+  <ul>
+    <li><b>Memoria contigua.</b> Un objeto son 48 bytes dentro de WebAssembly. JavaScript escribe las posiciones ahí mismo, sin copias ni un objeto por malla.</li>
+    <li><b>Pocas llamadas a la GPU.</b> Rust descarta lo que no se ve y agrupa el resto: miles de objetos se dibujan en unas decenas de llamadas.</li>
+    <li><b>Detalle automático.</b> Cada malla genera hasta cuatro versiones más simples, elegidas para que el error no pase de un píxel.</li>
+    <li><b>Imagen cuidada de serie.</b> Materiales físicos, tres cascadas de sombras, oclusión ambiental, cielo con nubes que se refleja, brillo HDR, MSAA y curva ACES.</li>
+  </ul>
+  </div>
+  <div>
+  <h2>Cuándo sigue ganando three.js</h2>
+  <ul>
+    <li>Con pocos objetos los dos sobran: la diferencia no se nota.</li>
+    <li>Rayo no tiene todavía texturas, transparencias, carga de glTF, animación de esqueletos ni jerarquías. Tampoco usa WebGPU.</li>
+    <li>El tiempo de GPU no baja 50 veces: los píxeles cuestan lo mismo en Rust que en JavaScript.</li>
+  </ul>
+  </div>
+</section>
+
+<script type="module">
+import init, { Engine } from './pkg/rayo.js';
+const $ = id => document.getElementById(id);
+const num = (v, d = 0) => v.toLocaleString('es', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+let running = true;
+
+async function demo() {
+  await init();
+  const canvas = $('view'), engine = new Engine(canvas);
+  const cubes = engine.addCube(), balls = engine.addSphere();
+  const TINTS = [0x0f5c63, 0x15808a, 0x37b6a4, 0x8fe0c0, 0xf4efe2, 0xf2a65a, 0xe8503a];
+  const METAL = [[0xf2b632, 1, .12], [0xf4f4f4, 1, .05], [0xc2452d, 0, .15], [0xe0a58a, 1, .3], [0x14151a, 0, .08]];
+  let n = 0, side = 0;
+
+  function resize(count) {
+    while (n > count) engine.remove(cubes, --n);
+    side = Math.sqrt(count) | 0;
+    for (; n < count; n++) {
+      const r = Math.abs(Math.sin(n * 12.9898) * 43758.5453) % 1;
+      engine.spawn(cubes, TINTS[(r * r * 7) | 0], 0, .35 + r * .4, r > .996 ? .5 : 0);
+    }
+  }
+  resize(+$('count').value);
+  for (let i = 0; i < 40; i++) engine.spawn(balls, ...METAL[i % METAL.length], 0);
+  engine.fog = .003;
+  engine.shadowDistance = 220;
+  engine.exposure = .95;
+
+  let yaw = .7, drag = null, mouse = null, ripple = { x: 0, z: 0, t: -99 };
+  const height = (x, z, t) => {
+    const dx = x - ripple.x, dz = z - ripple.z, d = Math.sqrt(dx * dx + dz * dz), age = t - ripple.t;
+    const ring = d - age * 16;
+    return Math.sin(x * .09 + t * .8) * 1.6 + Math.cos(z * .07 - t * .6) * 1.6 + 3.2 * Math.exp(-ring * ring * .06 - age * .7);
+  };
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const ndc = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2]; };
+  canvas.onpointerdown = e => { drag = e.clientX; mouse = ndc(e); canvas.setPointerCapture(e.pointerId); };
+  canvas.onpointerup = canvas.onpointercancel = () => { drag = null; };
+  canvas.onpointermove = e => { mouse = ndc(e); if (drag !== null) { yaw -= (e.clientX - drag) * .005; drag = e.clientX; } };
+  canvas.onpointerleave = () => { mouse = null; };
+  $('count').onchange = e => resize(+e.target.value);
+  const sun = () => { const a = $('sun').value * Math.PI / 180; engine.setSun(-.55 * Math.cos(a), Math.sin(a), -.83 * Math.cos(a)); };
+  $('sun').oninput = sun; sun();
+
+  let visible = true, ms = 0, pickMs = 0, frames = 0, since = performance.now();
+  const watch = new IntersectionObserver(([e]) => { visible = e.isIntersecting; }); watch.observe(canvas);
+  let t = 4, last = performance.now();
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const dt = Math.min(now - last, 100) / 1000; last = now;
+    if (!running || !visible) return;
+    if (!still) { t += dt; if (drag === null) yaw += dt * .03; }
+
+    const view = engine.transforms(cubes);
+    for (let i = 0, o = 0; i < n; i++, o += 12) {
+      const x = (i % side - side / 2) * 1.12, z = ((i / side | 0) - side / 2) * 1.12;
+      view[o] = x; view[o + 1] = height(x, z, t) - 4; view[o + 2] = z; view[o + 9] = 8;
+    }
+    const b = engine.transforms(balls);
+    for (let i = 0, o = 0; i < 40; i++, o += 12) {
+      const a = i * 2.39996 + t * .05, r = 5 + Math.sqrt(i) * 8, s = 1.4 + i * 7 % 5 * .45, x = Math.cos(a) * r, z = Math.sin(a) * r;
+      b[o] = x; b[o + 1] = height(x, z, t) + s + .3; b[o + 2] = z; b[o + 8] = b[o + 9] = b[o + 10] = s;
+    }
+    const zoom = +$('zoom').value;
+    engine.setCamera(Math.sin(yaw) * zoom, zoom * .2 + 5, Math.cos(yaw) * zoom, 0, zoom * .08, 0, 42, .5, 900);
+    const t0 = performance.now();
+    engine.render();
+    ms += performance.now() - t0;
+    if (mouse) {
+      const t1 = performance.now(), hit = engine.pick(...mouse);
+      pickMs = performance.now() - t1;
+      if (hit && t - ripple.t > .9) {
+        const v = engine.transforms(hit.mesh), o = hit.index * 12;
+        ripple = { x: v[o], z: v[o + 2], t };
+      }
+      hit?.free();
+    }
+    frames++;
+    if (now - since > 500) {
+      $('stats').textContent = `${num(frames * 1000 / (now - since))} fps · motor ${num(ms / frames, 1)} ms · ${num(engine.drawn)} a la vista` + (mouse ? ` · puntero ${num(pickMs, 1)} ms` : '');
+      ms = frames = 0; since = now;
+    }
+  }
+  requestAnimationFrame(frame);
+  return engine;
+}
+const ready = demo().catch(e => { $('error').textContent = 'No se pudo iniciar el motor: ' + (e.message ?? e); });
+
+const NAMES = { rayo: 'Rayo', instanced: 'three.js, InstancedMesh', batched: 'three.js, BatchedMesh', mesh: 'three.js, un Mesh por objeto' };
+function show(rows) {
+  const base = rows.find(r => r.variant === 'rayo'), mesh = rows.find(r => r.variant === 'mesh');
+  const col = (title, key) => {
+    const max = Math.max(...rows.map(r => r[key]));
+    const times = v => { const f = v / Math.max(base[key], .05); return num(f, f < 10 ? 1 : 0) + '×'; };
+    const best = Math.min(...rows.filter(r => r !== base).map(r => r[key]));
+    const factor = mesh ? `<div class="big">${times(mesh[key])}</div>` : '';
+    const note = mesh ? `<p>${times(best)} frente a la opción más rápida de three.js.</p>` : '';
+    return `<div>${factor}<h3>${title}</h3>${rows.map(r => `<div class="row${r === base ? '' : ' other'}"><span>${NAMES[r.variant]}</span><b>${num(r[key], r[key] < 10 ? 1 : 0)} ms</b><i style="width:${r[key] / max * 100}%"></i></div>`).join('')}${note}</div>`;
+  };
+  $('results').innerHTML = col('Hilo principal por frame', 'cpu') + col('Qué hay bajo el puntero', 'pick') + col('Frame completo, GPU incluida', 'total');
+}
+const REFERENCE = [
+  { variant: 'rayo', n: 100000, cpu: 4.5, pick: 0.5, total: 1385 },
+  { variant: 'instanced', n: 100000, cpu: 12.3, pick: 10.1, total: 14160 },
+  { variant: 'batched', n: 100000, cpu: 53.2, pick: 24.3, total: 15242 },
+  { variant: 'mesh', n: 100000, cpu: 275.2, pick: 14.0, total: 6749 },
+];
+show(REFERENCE);
+$('source').textContent = `Valores de referencia con ${num(REFERENCE[0].n)} objetos, en un servidor de 4 núcleos sin GPU: el frame completo ahí va por software. El número grande compara con un Mesh por objeto.`;
+
+$('go').onclick = async () => {
+  const n = +$('n').value, rows = [];
+  $('go').disabled = true; $('box').hidden = false;
+  await ready; running = false;
+  try {
+    const { measure } = await import('./bench.js');
+    for (const v of ['rayo', 'instanced', 'batched', 'mesh']) {
+      $('status').textContent = `Midiendo ${NAMES[v]}…`;
+      rows.push(await measure(v, n, $('box'), 2500));
+      show(rows);
+    }
+    $('status').textContent = 'Listo';
+    $('source').textContent = `Medido ahora en este equipo con ${num(n)} objetos. El número grande compara con un Mesh por objeto.`;
+  } catch (e) {
+    $('status').textContent = 'La medición falló: ' + (e.message ?? e);
+  }
+  $('box').hidden = true; $('go').disabled = false; running = true;
+};
+window.ready = ready;
+</script>
+</body>
+</html>

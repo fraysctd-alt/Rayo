@@ -1,0 +1,30 @@
+[package]
+name = "rayo"
+version = "0.1.0"
+edition = "2024"
+description = "Motor 3D para la web en Rust + WebAssembly"
+license = "MIT"
+repository = "https://github.com/fraysctd-alt/Rayo"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+glam = "0.34"
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = [
+  "HtmlCanvasElement", "WebGl2RenderingContext", "WebGlActiveInfo", "WebGlBuffer", "WebGlContextAttributes", "WebGlFramebuffer", "WebGlPowerPreference",
+  "WebGlProgram", "WebGlRenderbuffer", "WebGlShader", "WebGlTexture",
+  "WebGlUniformLocation", "WebGlVertexArrayObject", "Window",
+] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false # rustc con LTO ya optimiza; así compilar no depende de descargar binaryen

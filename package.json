@@ -1,0 +1,12 @@
+{
+  "name": "rayo-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "wasm-pack build --release --target web --no-pack --out-dir www/pkg && mkdir -p www/vendor && cp node_modules/three/build/three.module.js node_modules/three/build/three.core.js www/vendor/",
+    "start": "python3 -m http.server 8080 -d www"
+  },
+  "devDependencies": {
+    "three": "0.188.0"
+  }
+}
