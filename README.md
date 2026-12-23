@@ -29,6 +29,12 @@ La demo incluye un botón para repetir la medición en tu equipo. Con pocos obje
 
 **Todavía no tiene** texturas, transparencias, carga de glTF, animación de esqueletos, jerarquías ni WebGPU, y no se recupera si el navegador pierde el contexto gráfico. Si necesitas algo de eso, usa three.js.
 
+## Apoya el proyecto
+
+**Meta: 20.000 USD**, para mejorar mi estudio y producir mejoras significativas en Rayo.
+
+Si te resulta útil, puedes ayudar a alcanzarla en [GitHub Sponsors](https://github.com/sponsors/fraysctd-alt). Dar una estrella al repositorio o compartirlo también ayuda.
+
 ## Uso
 
 ```js
