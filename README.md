@@ -37,8 +37,13 @@ Si te resulta útil, puedes ayudar a alcanzarla en [GitHub Sponsors](https://git
 
 ## Uso
 
-```js
-import init, { Engine } from './pkg/rayo.js';
+No hay que instalar ni compilar nada. Copia esto en un archivo `.html` y ábrelo:
+
+```html
+<!doctype html>
+<canvas style="display:block;width:100%;height:95vh"></canvas>
+<script type="module">
+import init, { Engine } from 'https://cdn.jsdelivr.net/gh/fraysctd-alt/Rayo@v0.1.0/www/pkg/rayo.js';
 
 await init();
 const engine = new Engine(document.querySelector('canvas'));
@@ -58,21 +63,31 @@ function frame(t) {
 requestAnimationFrame(frame);
 
 const hit = engine.pick(0, 0);                            // { mesh, index, distance } o undefined
+</script>
 ```
+
+Para servirlo desde tu web, copia `rayo.js` y `rayo_bg.wasm` de [`www/pkg`](www/pkg), siempre juntos. Son 48 KB de WebAssembly comprimido. `rayo.d.ts` trae los tipos de TypeScript.
 
 - Pide `transforms()` en cada frame en que muevas algo y no guardes el resultado: así el motor sabe qué ha cambiado, y la vista caduca si la memoria de WASM crece.
 - Los huecos 3 y 11 de cada objeto guardan su material. No los toques.
 - Escala 0 oculta un objeto. `remove(malla, índice)` lo borra, y el último pasa a ocupar su índice.
 - Ajustes: `fog`, `exposure`, `shadowDistance` (0 apaga las sombras) y `aoRadius`.
 
-## Compilar y ver la demo
+## Ver la demo
 
-Hace falta Rust con el target `wasm32-unknown-unknown`, `cargo install wasm-pack` y Node (solo para traer three.js, con el que se compara la demo).
+Con Node y Python 3, sin necesidad de Rust. Node solo se usa para traer three.js, con el que se compara:
 
 ```sh
 npm install
-npm run build
 npm start        # http://localhost:8080
+```
+
+## Compilar
+
+Solo si cambias el motor. Hace falta Rust con el target `wasm32-unknown-unknown` y `cargo install wasm-pack`:
+
+```sh
+npm run build    # regenera www/pkg
 cargo test
 ```
 
