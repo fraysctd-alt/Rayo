@@ -1,5 +1,5 @@
 //! Núcleo sin GPU: instancias, culling, LOD, cascadas y picking. Se testea en nativo con `cargo test`.
-use glam::{Mat4, Quat, Vec3, Vec4, Vec4Swizzles, camera::rh, vec3};
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4, Vec4Swizzles, camera::rh, vec3};
 use std::collections::HashMap;
 
 pub const LODS: usize = 5;
@@ -19,6 +19,12 @@ impl Instance {
     fn radius(&self, mesh_radius: f32) -> f32 {
         let [x, y, z] = self.scale;
         mesh_radius * x.abs().max(y.abs()).max(z.abs())
+    }
+    pub fn translucent(&self) -> bool {
+        self.color >> 24 < 255
+    }
+    pub fn emissive(&self) -> bool {
+        self.material & 255 > 0
     }
     /// Esfera envolvente (x, y, z, radio). El culling recorre estas y no las instancias: caben tres veces más en caché.
     pub fn bounds(&self, mesh_radius: f32) -> Vec4 {
@@ -42,9 +48,12 @@ pub struct Geometry {
 }
 
 impl Geometry {
-    pub fn new(positions: &[f32], normals: &[f32], indices: &[u32]) -> Result<Self, &'static str> {
+    pub fn new(positions: &[f32], normals: &[f32], indices: &[u32], uvs: &[f32]) -> Result<Self, &'static str> {
         if positions.is_empty() || !positions.len().is_multiple_of(3) || positions.len() != normals.len() {
             return Err("positions y normals deben tener la misma longitud, múltiplo de 3");
+        }
+        if uvs.len() / 2 != positions.len() / 3 || !uvs.len().is_multiple_of(2) {
+            return Err("uvs debe tener 2 valores por vértice");
         }
         if indices.is_empty() || !indices.len().is_multiple_of(3) {
             return Err("indices debe ser una lista de triángulos");
@@ -61,7 +70,7 @@ impl Geometry {
         let mut all = indices.to_vec();
         let mut lods = vec![Lod { first: 0, count: indices.len() as u32, max_px: f32::INFINITY }];
         for grid in [32., 12., 6., 3.] {
-            let simple = simplify(&positions, normals, indices, radius, grid);
+            let simple = simplify(&positions, normals, uvs, indices, radius, grid);
             let last = lods[lods.len() - 1];
             if !simple.is_empty() && simple.len() as u32 * 10 < last.count * 7 {
                 // La celda mide 2·radio/grid: con radio ≤ grid/2 px el error no pasa de un píxel.
@@ -74,13 +83,15 @@ impl Geometry {
 }
 
 /// Fusiona los vértices que caen en la misma celda y cara; reutiliza el mismo vertex buffer.
-fn simplify(pos: &[Vec3], normals: &[f32], indices: &[u32], radius: f32, grid: f32) -> Vec<u32> {
+fn simplify(pos: &[Vec3], normals: &[f32], uvs: &[f32], indices: &[u32], radius: f32, grid: f32) -> Vec<u32> {
     // Representa a cada celda su vértice más céntrico: así casi ningún triángulo se da la vuelta.
     let mut cells: HashMap<_, (f32, u32)> = HashMap::new();
     let keys: Vec<_> = (0..pos.len())
         .map(|i| {
             let p = pos[i] / radius.max(1e-9) * grid * 0.5;
-            let key = (p.round().as_ivec3(), Vec3::from_slice(&normals[i * 3..]).round().as_ivec3());
+            // La uv redondeada separa los dos bordes de una costura: fundirlos estiraría la textura entera en un triángulo.
+            let seam = Vec2::from_slice(&uvs[i * 2..]).round().as_ivec2();
+            let key = (p.round().as_ivec3(), Vec3::from_slice(&normals[i * 3..]).round().as_ivec3(), seam);
             let off = p.distance_squared(p.round());
             let best = cells.entry(key).or_insert((off, i as u32));
             if off < best.0 {
@@ -103,36 +114,59 @@ fn simplify(pos: &[Vec3], normals: &[f32], indices: &[u32], radius: f32, grid: f
         .collect()
 }
 
-pub fn cube() -> (Vec<f32>, Vec<f32>, Vec<u32>) {
-    let (mut p, mut n, mut idx) = (vec![], vec![], vec![]);
-    for axis in 0..3 {
-        for sign in [-1f32, 1.] {
-            let mut normal = [0.; 3];
-            normal[axis] = sign;
-            let base = p.len() as u32 / 3;
-            for (u, v) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
-                let mut corner = [0.; 3];
-                corner[axis] = sign * 0.5;
-                corner[(axis + 1) % 3] = u * sign;
-                corner[(axis + 2) % 3] = v;
-                p.extend(corner);
-                n.extend(normal);
-            }
-            idx.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
-        }
+/// Posiciones, normales, índices y uvs. La uv (0, 0) es la esquina superior izquierda de la imagen, como en glTF.
+pub type Shape = (Vec<f32>, Vec<f32>, Vec<u32>, Vec<f32>);
+
+/// Añade un cuadrado de lado 1 que mira hacia `right × up`.
+fn quad((p, n, idx, uv): &mut Shape, center: Vec3, right: Vec3, up: Vec3, tile: Vec2) {
+    let base = p.len() as u32 / 3;
+    for (x, y) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
+        p.extend((center + right * x + up * y).to_array());
+        n.extend(right.cross(up).to_array());
+        uv.extend([(tile.x + x + 0.5) / tile.y, 0.5 - y]);
     }
-    (p, n, idx)
+    idx.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
 }
 
-pub fn sphere() -> (Vec<f32>, Vec<f32>, Vec<u32>) {
+/// Con `faces`, la imagen es una tira de 6 cuadros: derecha, izquierda, arriba, abajo, frente (+Z) y atrás.
+pub fn cube(faces: bool) -> Shape {
+    let mut shape = Shape::default();
+    let sides = [
+        (Vec3::NEG_Z, Vec3::Y),
+        (Vec3::Z, Vec3::Y),
+        (Vec3::X, Vec3::NEG_Z),
+        (Vec3::X, Vec3::Z),
+        (Vec3::X, Vec3::Y),
+        (Vec3::NEG_X, Vec3::Y),
+    ];
+    for (i, (right, up)) in sides.into_iter().enumerate() {
+        let tile = if faces { Vec2::new(i as f32, 6.) } else { Vec2::new(0., 1.) };
+        quad(&mut shape, right.cross(up) * 0.5, right, up, tile);
+    }
+    shape
+}
+
+/// Cuadrado vertical con dos caras; por detrás la imagen se ve en espejo.
+pub fn plane() -> Shape {
+    let mut shape = Shape::default();
+    quad(&mut shape, Vec3::ZERO, Vec3::X, Vec3::Y, Vec2::new(0., 1.));
+    quad(&mut shape, Vec3::ZERO, Vec3::NEG_X, Vec3::Y, Vec2::new(0., 1.));
+    for u in shape.3[8..].iter_mut().step_by(2) {
+        *u = 1. - *u;
+    }
+    shape
+}
+
+pub fn sphere() -> Shape {
     const W: u32 = 48;
     const H: u32 = 24;
-    let (mut p, mut idx) = (vec![], vec![]);
+    let (mut p, mut idx, mut uv) = (vec![], vec![], vec![]);
     for y in 0..=H {
         for x in 0..=W {
             let (sin_u, cos_u) = ((x % W) as f32 / W as f32 * std::f32::consts::TAU).sin_cos();
             let (sin_v, cos_v) = (y as f32 / H as f32 * std::f32::consts::PI).sin_cos();
             p.extend([cos_u * sin_v, cos_v, -sin_u * sin_v]);
+            uv.extend([x as f32 / W as f32, y as f32 / H as f32]);
             if x < W && y < H {
                 let a = y * (W + 1) + x;
                 let b = a + W + 1;
@@ -145,7 +179,7 @@ pub fn sphere() -> (Vec<f32>, Vec<f32>, Vec<u32>) {
             }
         }
     }
-    (p.clone(), p, idx)
+    (p.clone(), p, idx, uv)
 }
 
 /// Un volumen de vista. Los planos van traspuestos, cuatro por vector, para evaluarlos a la vez con SIMD.
@@ -292,8 +326,8 @@ mod tests {
     fn at(pos: [f32; 3], scale: f32) -> Instance {
         Instance { pos, color: 0, rot: [0., 0., 0., 1.], scale: [scale; 3], material: 0 }
     }
-    fn geo((p, n, i): (Vec<f32>, Vec<f32>, Vec<u32>)) -> Geometry {
-        Geometry::new(&p, &n, &i).unwrap()
+    fn geo((p, n, i, uv): Shape) -> Geometry {
+        Geometry::new(&p, &n, &i, &uv).unwrap()
     }
     fn camera() -> Mat4 {
         rh::proj::opengl::perspective(1., 1., 0.1, 100.) * rh::view::look_at_mat4(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y)
@@ -301,7 +335,7 @@ mod tests {
 
     #[test]
     fn primitives_face_outwards() {
-        for g in [geo(cube()), geo(sphere())] {
+        for g in [geo(cube(false)), geo(sphere())] {
             for lod in &g.lods {
                 for t in g.indices[lod.first as usize..][..lod.count as usize].chunks_exact(3) {
                     let [a, b, c] = [t[0], t[1], t[2]].map(|k| g.positions[k as usize]);
@@ -309,6 +343,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn textures_are_not_mirrored() {
+        // Vista de frente, u crece hacia la derecha y v hacia abajo: dP/dv × dP/du apunta hacia fuera en cada triángulo.
+        for (p, n, i, uv) in [cube(false), cube(true), sphere()] {
+            assert!(uv.iter().all(|v| (0. ..=1.).contains(v)));
+            for t in i.chunks_exact(3) {
+                let [a, b, c] = [t[0], t[1], t[2]].map(|k| Vec2::from_slice(&uv[k as usize * 2..]));
+                assert!((b - a).perp_dot(c - a) < 0., "{t:?} {:?}", &n[t[0] as usize * 3..][..3]);
+            }
+            assert_eq!(p.len() / 3, uv.len() / 2);
+        }
+        // La cara frontal ocupa el quinto cuadro de la tira, con su esquina superior izquierda en (-x, +y).
+        let (p, _, _, uv) = cube(true);
+        let corner = (0..24).find(|&k| (uv[k * 2] - 4. / 6.).abs() < 1e-6 && uv[k * 2 + 1] == 0. && p[k * 3 + 2] == 0.5 && p[k * 3] < 0.);
+        assert_eq!(p[corner.unwrap() * 3 + 1], 0.5);
     }
 
     #[test]
@@ -335,7 +386,7 @@ mod tests {
 
     #[test]
     fn pick_returns_nearest_triangle() {
-        let g = geo(cube());
+        let g = geo(cube(false));
         let mut objects = vec![at([0., 0., -20.], 2.), at([0., 0., -10.], 2.), at([0., 0., 10.], 2.)];
         let hit = pick(&objects, &g, Vec3::ZERO, Vec3::NEG_Z, f32::MAX).unwrap();
         assert_eq!(hit.0, 1);
@@ -357,8 +408,9 @@ mod tests {
 
     #[test]
     fn rejects_bad_geometry() {
-        assert!(Geometry::new(&[0.; 9], &[0.; 9], &[0, 1, 3]).is_err());
-        assert!(Geometry::new(&[0.; 9], &[0.; 6], &[0, 1, 2]).is_err());
-        assert!(Geometry::new(&[f32::NAN; 9], &[0.; 9], &[0, 1, 2]).is_err());
+        assert!(Geometry::new(&[0.; 9], &[0.; 9], &[0, 1, 3], &[0.; 6]).is_err());
+        assert!(Geometry::new(&[0.; 9], &[0.; 6], &[0, 1, 2], &[0.; 6]).is_err());
+        assert!(Geometry::new(&[0.; 9], &[0.; 9], &[0, 1, 2], &[0.; 4]).is_err());
+        assert!(Geometry::new(&[f32::NAN; 9], &[0.; 9], &[0, 1, 2], &[0.; 6]).is_err());
     }
 }

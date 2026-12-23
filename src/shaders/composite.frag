@@ -41,9 +41,13 @@ void main() {
   float lum = dot(c, vec3(.2126, .7152, .0722));
   c *= mix(sum / weights, 1., clamp(lum * .45, 0., .75));
 
+#ifdef AO_ONLY // antes de los desenfoques, para que la oclusión se desenfoque con la imagen
+  o = vec4(encode(c), 1.);
+#else
   for (float i = 1.; i < 6.; i++) c += bicubic(u_bloom, v_uv, i) * .22;
   c = aces(c * u_exposure);
   c = mix(c * 12.92, 1.055 * pow(c, vec3(1. / 2.4)) - .055, step(.0031308, c));
   float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
   o = vec4(c + (noise - .5) / 255., 1.); // el ruido de medio nivel elimina las bandas en los degradados
+#endif
 }

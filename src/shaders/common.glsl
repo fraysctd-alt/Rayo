@@ -20,8 +20,12 @@ vec3 sky(vec3 d, float rough, vec3 sun) {
   vec3 up = mix(horizon, zenith, pow(clamp(d.y, 0., 1.), mix(.45, .8, rough)) * mix(1., .5, rough));
   float s = max(dot(d, sun), 0.);
   up += sun_color(sun) * (.035 * pow(s, 6.) + .12 * pow(s, mix(180., 6., sqrt(rough))));
-  return mix(ground, up, smoothstep(-w * (2. - rough), w * rough, d.y));
+  float night = mix(.015, 1., smoothstep(-.4, -.02, sun.y)); // con el sol muy por debajo del horizonte es de noche
+  return night * mix(ground, up, smoothstep(-w * (2. - rough), w * rough, d.y));
 }
 
 // Color de la niebla mirando hacia `d`: el del cielo justo sobre el horizonte.
 vec3 haze(vec3 d, vec3 sun) { return sky(normalize(vec3(d.x, max(d.y, .02), d.z)), .3, sun); }
+
+// Profundidad lineal a partir del z-buffer. `proj` = 1/P00, 1/P11, near, far.
+float linear_depth(float z, vec4 proj) { return proj.z * proj.w / (proj.w - z * (proj.w - proj.z)); }

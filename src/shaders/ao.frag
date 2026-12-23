@@ -7,7 +7,7 @@ out vec4 o;
 vec3 position(vec2 uv) {
   ivec2 size = textureSize(u_depth, 0), c = clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1);
   uv = (vec2(c) + .5) / vec2(size); // el centro exacto del texel leído, o los planos rasantes se ocluyen solos
-  float z = u_proj.z * u_proj.w / (u_proj.w - texelFetch(u_depth, c, 0).r * (u_proj.w - u_proj.z));
+  float z = linear_depth(texelFetch(u_depth, c, 0).r, u_proj);
   return vec3((uv * 2. - 1.) * u_proj.xy * z, z);
 }
 vec3 shortest(vec3 a, vec3 b) { return abs(a.z) < abs(b.z) ? a : b; }

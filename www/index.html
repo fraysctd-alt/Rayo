@@ -39,6 +39,7 @@ button:disabled{opacity:.5;cursor:default}
 .row.other i{opacity:.35}
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:40px 64px}
 .two ul{padding-left:20px}
+.band a{color:inherit;font-weight:600}
 .big{font-size:clamp(40px,7vw,64px)}
 #box{width:320px;max-width:100%;height:180px;background:#000}
 #box[hidden]{display:none}
@@ -82,13 +83,14 @@ li{margin:6px 0;max-width:66ch}
     <li><b>Pocas llamadas a la GPU.</b> Rust descarta lo que no se ve y agrupa el resto: miles de objetos se dibujan en unas decenas de llamadas.</li>
     <li><b>Detalle automático.</b> Cada malla genera hasta cuatro versiones más simples, elegidas para que el error no pase de un píxel.</li>
     <li><b>Imagen cuidada de serie.</b> Materiales físicos, tres cascadas de sombras, oclusión ambiental, cielo con nubes que se refleja, brillo HDR, MSAA y curva ACES.</li>
+    <li><b>También en interiores.</b> Texturas, transparencias, lámparas con sombra y desenfoque de fondo y de movimiento. <a href="./interior.html">Ver la escena de interior</a>.</li>
   </ul>
   </div>
   <div>
   <h2>Cuándo sigue ganando three.js</h2>
   <ul>
     <li>Con pocos objetos los dos sobran: la diferencia no se nota.</li>
-    <li>Rayo no tiene todavía texturas, transparencias, carga de glTF, animación de esqueletos ni jerarquías. Tampoco usa WebGPU.</li>
+    <li>Rayo no tiene todavía carga de glTF, mapas de normales, animación de esqueletos ni jerarquías. Tampoco usa WebGPU.</li>
     <li>El tiempo de GPU no baja 50 veces: los píxeles cuestan lo mismo en Rust que en JavaScript.</li>
   </ul>
   </div>
@@ -204,7 +206,7 @@ const REFERENCE = [
   { variant: 'mesh', n: 100000, cpu: 275.2, pick: 14.0, total: 6749 },
 ];
 show(REFERENCE);
-$('source').textContent = `Valores de referencia con ${num(REFERENCE[0].n)} objetos, en un servidor de 4 núcleos sin GPU: el frame completo ahí va por software. El número grande compara con un Mesh por objeto.`;
+$('source').textContent = `Valores de referencia con ${num(REFERENCE[0].n)} objetos y Rayo 0.1.0, en un servidor de 4 núcleos sin GPU: el frame completo ahí va por software. El número grande compara con un Mesh por objeto.`;
 
 $('go').onclick = async () => {
   const n = +$('n').value, rows = [];

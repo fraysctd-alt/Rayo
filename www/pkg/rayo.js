@@ -12,13 +12,15 @@ export class Engine {
         wasm.__wbg_engine_free(ptr, 0);
     }
     /**
-     * Cubo de lado 1.
+     * Cubo de lado 1. La textura se repite en cada cara; con `faces`, la imagen es una tira de 6 cuadros:
+     * derecha, izquierda, arriba, abajo, frente (+Z) y atrás.
+     * @param {boolean | null} [faces]
      * @returns {number}
      */
-    addCube() {
+    addCube(faces) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            wasm.engine_addCube(retptr, this.__wbg_ptr);
+            wasm.engine_addCube(retptr, this.__wbg_ptr, isLikeNone(faces) ? 0xFFFFFF : faces ? 1 : 0);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -32,15 +34,17 @@ export class Engine {
     }
     /**
      * Registra una malla y genera sus niveles de detalle. Triángulos en sentido antihorario.
+     * `uvs` solo hace falta para ponerle textura; la (0, 0) es la esquina superior izquierda de la imagen.
      * @param {Float32Array | number[]} positions
      * @param {Float32Array | number[]} normals
      * @param {Uint32Array | number[]} indices
+     * @param {Float32Array | number[] | null} [uvs]
      * @returns {number}
      */
-    addMesh(positions, normals, indices) {
+    addMesh(positions, normals, indices, uvs) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            let ptr0, len0, ptr1, len1, ptr2, len2;
+            let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3;
             try {
                 ptr0 = passArrayF32ToWasm0(positions, wasm.__wbindgen_export3);
                 len0 = WASM_VECTOR_LEN;
@@ -48,13 +52,35 @@ export class Engine {
                 len1 = WASM_VECTOR_LEN;
                 ptr2 = passArray32ToWasm0(indices, wasm.__wbindgen_export3);
                 len2 = WASM_VECTOR_LEN;
+                ptr3 = isLikeNone(uvs) ? 0 : passArrayF32ToWasm0(uvs, wasm.__wbindgen_export3);
+                len3 = WASM_VECTOR_LEN;
             } catch (e) {
+                if (ptr3) { wasm.__wbindgen_export5(ptr3, len3 * 4, 4); }
                 if (ptr2) { wasm.__wbindgen_export5(ptr2, len2 * 4, 4); }
                 if (ptr1) { wasm.__wbindgen_export5(ptr1, len1 * 4, 4); }
                 if (ptr0) { wasm.__wbindgen_export5(ptr0, len0 * 4, 4); }
                 throw e;
             }
-            wasm.engine_addMesh(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+            wasm.engine_addMesh(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeFromExternrefTable0(r1);
+            }
+            return r0 >>> 0;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Cuadrado vertical de lado 1, visible por los dos lados: dibujos, carteles, partículas.
+     * @returns {number}
+     */
+    addPlane() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+            wasm.engine_addPlane(retptr, this.__wbg_ptr);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -84,6 +110,12 @@ export class Engine {
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
+    }
+    /**
+     * Avisa de un corte de plano: el siguiente frame no se desenfoca por el salto de la cámara o de los objetos.
+     */
+    cut() {
+        wasm.engine_cut(this.__wbg_ptr);
     }
     /**
      * Objetos que la cámara dibujó en el último frame.
@@ -158,6 +190,14 @@ export class Engine {
         }
     }
     /**
+     * Luz ambiente propia, para interiores. Sin argumentos vuelve a ser la del cielo.
+     * @param {number | null} [color]
+     * @param {number | null} [intensity]
+     */
+    setAmbient(color, intensity) {
+        wasm.engine_setAmbient(this.__wbg_ptr, isLikeNone(color) ? Number.MAX_SAFE_INTEGER : (color) >>> 0, isLikeNone(intensity) ? Number.MAX_SAFE_INTEGER : Math.fround(intensity));
+    }
+    /**
      * `fov` vertical en grados.
      * @param {number} ex
      * @param {number} ey
@@ -173,27 +213,101 @@ export class Engine {
         wasm.engine_setCamera(this.__wbg_ptr, ex, ey, ez, tx, ty, tz, fov, near, far);
     }
     /**
-     * Dirección hacia el sol. Cerca del horizonte, la luz y el cielo pasan a atardecer.
+     * Coloca una de las 16 lámparas (`slot` de 0 a 15). `range` es hasta dónde llega su luz; con intensidad 0 se apaga.
+     * Las 4 primeras encendidas proyectan sombras. Los objetos que emiten luz no las tapan: la bombilla va en el mismo punto.
+     * @param {number} slot
      * @param {number} x
      * @param {number} y
      * @param {number} z
+     * @param {number} color
+     * @param {number} intensity
+     * @param {number} range
      */
-    setSun(x, y, z) {
-        wasm.engine_setSun(this.__wbg_ptr, x, y, z);
+    setLamp(slot, x, y, z, color, intensity, range) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+            wasm.engine_setLamp(retptr, this.__wbg_ptr, slot, x, y, z, color, intensity, range);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeFromExternrefTable0(r0);
+            }
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
     }
     /**
-     * Crea un objeto con su propio material PBR y devuelve su índice dentro de la malla. `color` es 0xRRGGBB.
+     * Cambia el material de un objeto que ya existe.
+     * @param {number} mesh
+     * @param {number} index
+     * @param {number} color
+     * @param {number} metallic
+     * @param {number} roughness
+     * @param {number} emissive
+     * @param {number | null} [opacity]
+     */
+    setMaterial(mesh, index, color, metallic, roughness, emissive, opacity) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+            wasm.engine_setMaterial(retptr, this.__wbg_ptr, mesh, index, color, metallic, roughness, emissive, isLikeNone(opacity) ? Number.MAX_SAFE_INTEGER : Math.fround(opacity));
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeFromExternrefTable0(r0);
+            }
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Dirección hacia el sol. Cerca del horizonte, la luz y el cielo pasan a atardecer; muy por debajo, a noche.
+     * `color` y `intensity` tiñen y escalan su luz directa (blanco y 1 si se omiten).
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     * @param {number | null} [color]
+     * @param {number | null} [intensity]
+     */
+    setSun(x, y, z, color, intensity) {
+        wasm.engine_setSun(this.__wbg_ptr, x, y, z, isLikeNone(color) ? Number.MAX_SAFE_INTEGER : (color) >>> 0, isLikeNone(intensity) ? Number.MAX_SAFE_INTEGER : Math.fround(intensity));
+    }
+    /**
+     * Pone una textura a todos los objetos de la malla; se multiplica por el color de cada uno.
+     * `pixelated` conserva los píxeles nítidos de cerca. Lo transparente de la imagen se recorta;
+     * con `translucent` se mezcla con lo de detrás (humo, cristal), a cambio de no proyectar sombra.
+     * @param {number} mesh
+     * @param {TexImageSource} image
+     * @param {boolean | null} [pixelated]
+     * @param {boolean | null} [translucent]
+     */
+    setTexture(mesh, image, pixelated, translucent) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+            wasm.engine_setTexture(retptr, this.__wbg_ptr, mesh, image, isLikeNone(pixelated) ? 0xFFFFFF : pixelated ? 1 : 0, isLikeNone(translucent) ? 0xFFFFFF : translucent ? 1 : 0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeFromExternrefTable0(r0);
+            }
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Crea un objeto con su propio material PBR y devuelve su índice dentro de la malla. `color` es 0xRRGGBB
+     * y `opacity` va de 0 a 1 (1 si se omite).
      * @param {number} mesh
      * @param {number} color
      * @param {number} metallic
      * @param {number} roughness
      * @param {number} emissive
+     * @param {number | null} [opacity]
      * @returns {number}
      */
-    spawn(mesh, color, metallic, roughness, emissive) {
+    spawn(mesh, color, metallic, roughness, emissive, opacity) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
-            wasm.engine_spawn(retptr, this.__wbg_ptr, mesh, color, metallic, roughness, emissive);
+            wasm.engine_spawn(retptr, this.__wbg_ptr, mesh, color, metallic, roughness, emissive, isLikeNone(opacity) ? Number.MAX_SAFE_INTEGER : Math.fround(opacity));
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -245,10 +359,26 @@ export class Engine {
         return ret;
     }
     /**
+     * Diámetro de la lente en unidades de la escena; 0 lo enfoca todo.
+     * @returns {number}
+     */
+    get aperture() {
+        const ret = wasm.__wbg_get_engine_aperture(this.__wbg_ptr);
+        return ret;
+    }
+    /**
      * @returns {number}
      */
     get exposure() {
         const ret = wasm.__wbg_get_engine_exposure(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * Distancia a la que la imagen está enfocada.
+     * @returns {number}
+     */
+    get focus() {
+        const ret = wasm.__wbg_get_engine_focus(this.__wbg_ptr);
         return ret;
     }
     /**
@@ -257,6 +387,14 @@ export class Engine {
      */
     get fog() {
         const ret = wasm.__wbg_get_engine_fog(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * Fracción del frame con el obturador abierto; 0 lo apaga, 0.5 es lo habitual en cine.
+     * @returns {number}
+     */
+    get motionBlur() {
+        const ret = wasm.__wbg_get_engine_motionBlur(this.__wbg_ptr);
         return ret;
     }
     /**
@@ -275,10 +413,24 @@ export class Engine {
         wasm.__wbg_set_engine_aoRadius(this.__wbg_ptr, arg0);
     }
     /**
+     * Diámetro de la lente en unidades de la escena; 0 lo enfoca todo.
+     * @param {number} arg0
+     */
+    set aperture(arg0) {
+        wasm.__wbg_set_engine_aperture(this.__wbg_ptr, arg0);
+    }
+    /**
      * @param {number} arg0
      */
     set exposure(arg0) {
         wasm.__wbg_set_engine_exposure(this.__wbg_ptr, arg0);
+    }
+    /**
+     * Distancia a la que la imagen está enfocada.
+     * @param {number} arg0
+     */
+    set focus(arg0) {
+        wasm.__wbg_set_engine_focus(this.__wbg_ptr, arg0);
     }
     /**
      * Densidad de niebla por unidad de distancia; 0 la apaga.
@@ -286,6 +438,13 @@ export class Engine {
      */
     set fog(arg0) {
         wasm.__wbg_set_engine_fog(this.__wbg_ptr, arg0);
+    }
+    /**
+     * Fracción del frame con el obturador abierto; 0 lo apaga, 0.5 es lo habitual en cine.
+     * @param {number} arg0
+     */
+    set motionBlur(arg0) {
+        wasm.__wbg_set_engine_motionBlur(this.__wbg_ptr, arg0);
     }
     /**
      * Hasta qué distancia de la cámara hay sombras; 0 las apaga.
@@ -400,6 +559,9 @@ function __wbg_get_imports() {
         __wbg_bindVertexArray_cc64c48bf67ab8d4: function(arg0, arg1) {
             arg0.bindVertexArray(arg1);
         },
+        __wbg_blendFunc_378a3be8ab6cb7d0: function(arg0, arg1, arg2) {
+            arg0.blendFunc(arg1 >>> 0, arg2 >>> 0);
+        },
         __wbg_blitFramebuffer_d17b7bddf5e86dbc: function(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10) {
             arg0.blitFramebuffer(arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9 >>> 0, arg10 >>> 0);
         },
@@ -502,6 +664,10 @@ function __wbg_get_imports() {
             const ret = arg0.getContext(getStringFromWasm0(arg1, arg2), arg3);
             return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
         }, arguments); },
+        __wbg_getExtension_30c10f49f67eb05d: function() { return handleError(function (arg0, arg1, arg2) {
+            const ret = arg0.getExtension(getStringFromWasm0(arg1, arg2));
+            return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+        }, arguments); },
         __wbg_getParameter_4c67158a3cef7a34: function() { return handleError(function (arg0, arg1) {
             const ret = arg0.getParameter(arg1 >>> 0);
             return ret;
@@ -532,6 +698,10 @@ function __wbg_get_imports() {
             const ret = arg0.getUniformLocation(arg1, getStringFromWasm0(arg2, arg3));
             return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
         },
+        __wbg_get_2080c49015e35254: function() { return handleError(function (arg0, arg1) {
+            const ret = Reflect.get(arg0, arg1);
+            return ret;
+        }, arguments); },
         __wbg_height_ac6f1c3f49c13fe2: function(arg0) {
             const ret = arg0.height;
             return ret;
@@ -570,11 +740,17 @@ function __wbg_get_imports() {
             const ret = new Object();
             return ret;
         },
+        __wbg_pixelStorei_6dd56b4da047c480: function(arg0, arg1, arg2) {
+            arg0.pixelStorei(arg1 >>> 0, arg2);
+        },
         __wbg_polygonOffset_acf166e60739dbfa: function(arg0, arg1, arg2) {
             arg0.polygonOffset(arg1, arg2);
         },
         __wbg_renderbufferStorageMultisample_d5b01825cc08514b: function(arg0, arg1, arg2, arg3, arg4, arg5) {
             arg0.renderbufferStorageMultisample(arg1 >>> 0, arg2, arg3 >>> 0, arg4, arg5);
+        },
+        __wbg_renderbufferStorage_ebe429f577dae949: function(arg0, arg1, arg2, arg3, arg4) {
+            arg0.renderbufferStorage(arg1 >>> 0, arg2 >>> 0, arg3, arg4);
         },
         __wbg_set_alpha_fcfc384089060894: function(arg0, arg1) {
             arg0.alpha = arg1 !== 0;
@@ -613,6 +789,12 @@ function __wbg_get_imports() {
             const ret = typeof window === 'undefined' ? undefined : window;
             return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
         },
+        __wbg_texImage2D_124290bfbb2c4a8f: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
+            arg0.texImage2D(arg1 >>> 0, arg2, arg3, arg4 >>> 0, arg5 >>> 0, arg6);
+        }, arguments); },
+        __wbg_texParameterf_61aaba444e74bb7b: function(arg0, arg1, arg2, arg3) {
+            arg0.texParameterf(arg1 >>> 0, arg2 >>> 0, arg3);
+        },
         __wbg_texParameteri_e24e4fdc17153838: function(arg0, arg1, arg2, arg3) {
             arg0.texParameteri(arg1 >>> 0, arg2 >>> 0, arg3);
         },
@@ -625,11 +807,17 @@ function __wbg_get_imports() {
         __wbg_texSubImage2D_4aef07460a86c81e: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9) {
             arg0.texSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8 >>> 0, arg9);
         }, arguments); },
+        __wbg_texSubImage2D_80efe9d77c0f29a7: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10) {
+            arg0.texSubImage2D(arg1 >>> 0, arg2, arg3, arg4, arg5, arg6, arg7 >>> 0, arg8 >>> 0, arg9 === 0 ? undefined : getArrayU8FromWasm0(arg9, arg10));
+        }, arguments); },
         __wbg_uniform1f_fe417acc7c7a1dc5: function(arg0, arg1, arg2) {
             arg0.uniform1f(arg1, arg2);
         },
         __wbg_uniform1i_778a02a48ecdceed: function(arg0, arg1, arg2) {
             arg0.uniform1i(arg1, arg2);
+        },
+        __wbg_uniform1ui_79071fccd0396b88: function(arg0, arg1, arg2) {
+            arg0.uniform1ui(arg1, arg2 >>> 0);
         },
         __wbg_uniform3fv_58fa948c65cb5f6c: function(arg0, arg1, arg2, arg3) {
             arg0.uniform3fv(arg1, getArrayF32FromWasm0(arg2, arg3));
@@ -662,6 +850,11 @@ function __wbg_get_imports() {
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
             // Cast intrinsic for `Ref(Slice(F32)) -> NamedExternref("Float32Array")`.
             const ret = getArrayF32FromWasm0(arg0, arg1);
+            return ret;
+        },
+        __wbindgen_generic_0000000000000002: function(arg0, arg1) {
+            // Cast intrinsic for `Ref(String) -> Externref`.
+            const ret = getStringFromWasm0(arg0, arg1);
             return ret;
         },
         __wbindgen_init_externref_table: function() {
